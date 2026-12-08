@@ -1,0 +1,31 @@
+name: S-box k13 SAT
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'proofminer-sat/**'
+      - '.github/workflows/sat-k13.yml'
+jobs:
+  sat-k13:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: pip install python-sat
+      - name: Run k=13 SAT
+        working-directory: proofminer-sat
+        run: timeout 350m python3 -u sbox_v8_bilin_direct2.py --k 13 2>&1 | tee sat-k13.log
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sat-k13-result
+          path: |
+            proofminer-sat/sbox_v8b_bilin_k13.json
+            proofminer-sat/sat-k13.log
+          if-no-files-found: warn
