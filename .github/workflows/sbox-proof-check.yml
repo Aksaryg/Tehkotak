@@ -1,0 +1,33 @@
+name: S-box proof check
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'proofminer-lean/Sbox27.lean'
+      - '.github/workflows/sbox-proof-check.yml'
+jobs:
+  sbox-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lean 4.36.0 (elan)
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.36.0
+          echo "$HOME/.elan/bin" >> $GITHUB_PATH
+      - name: Show Lean version
+        run: lean --version && lake --version
+      - name: Fetch Mathlib + cache
+        working-directory: proofminer-lean
+        run: lake update && lake exe cache get
+      - name: Check S-box proof
+        working-directory: proofminer-lean
+        run: lake env lean Sbox27.lean 2>&1 | tee sbox27-check.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sbox27-check
+          path: proofminer-lean/sbox27-check.log
+          if-no-files-found: warn
