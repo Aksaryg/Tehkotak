@@ -1,1 +1,7 @@
-bmFtZSA9ICJwcm9vZm1pbmVyLWxlYW4iCnZlcnNpb24gPSAiMC4xLjAiCgpbW3JlcXVpcmVdXQpuYW1lID0gIm1hdGhsaWIiCnNjb3BlID0gImxlYW5wcm92ZXItY29tbXVuaXR5IgpyZXYgPSAidjQuMzYuMCIK
+name = "proofminer-lean"
+version = "0.1.0"
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.36.0"
