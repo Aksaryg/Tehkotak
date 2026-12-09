@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
-"""sbox_v8_bilin_direct.py — DIRECT matrix-coefficient encoding for S-box bilinear rank.
+"""sbox_v8_bilin_direct2.py — DIRECT matrix-coefficient encoding for S-box bilinear rank.
 
-Fresh v8 code. Unlike v7 CEGIS (pattern-based; the CNF grows with |P| and round 1
-with 256 patterns never finished), this encodes the bilinear identity DIRECTLY
-on coefficient matrices, so it is EXACT (no CEGIS rounds, no spurious solutions)
-and SMALL (~10k vars for k=13).
+v10 (2026-12-10): solver upgrade. Same target as before (the u=N^-1 bilinear
+map (x,u) -> A(x^16.u); need k rank-1 products; k<=13 gives a 27-AND S-box),
+but the solver is now CryptoMiniSat with NATIVE XOR clauses when available
+(it does Gaussian elimination over XORs, which CDCL solvers cannot), falling
+back to Kissat (strong CDCL) when pycryptosat is unavailable. The XOR of the
+13 AND3 terms per (b,j,l) becomes ONE native XOR clause instead of a 12-gate
+Tseitin XOR chain. On GitHub Actions the runner pip-installs pycryptosat
+automatically if the import fails.
 
 Setup: with u = N^-1, S(x) = A(x^16 . u) (linear part only; the affine constant
 0x63 is added later for free). The map (x: 8 bits, u: 4 bits) -> A_lin(x^16.u)
@@ -20,11 +24,32 @@ symmetry break on the coefficients as v7 (valid: the 8 outputs are independent,
 so a matching assigns a distinct product to each output; permuting products
 into triangular form loses no decomposition).
 """
-import sys, time, json
+import sys, time, json, subprocess
 sys.path.insert(0, ".")
 from sbox_v7_tower import build_phi, gf_mul, gf_pow, P8
-from pysat.formula import CNF
-from pysat.solvers import Cadical153
+
+def _ensure_cms():
+    """Return True if CryptoMinisat (pycryptosat) is importable, installing
+    it via pip if needed (GitHub Actions runner)."""
+    try:
+        from pysat.solvers import CryptoMinisat  # noqa: F401
+        return True
+    except Exception:
+        pass
+    try:
+        print("  pycryptosat missing; installing via pip ...", flush=True)
+        r = subprocess.run([sys.executable, "-m", "pip", "install", "-q",
+                            "pycryptosat"], capture_output=True, text=True,
+                           timeout=300)
+        if r.returncode != 0:
+            print("  pip install failed: %s" % r.stderr[-500:], flush=True)
+            return False
+        from pysat.solvers import CryptoMinisat  # noqa: F401
+        print("  pycryptosat installed.", flush=True)
+        return True
+    except Exception as e:
+        print("  pycryptosat install error: %s" % e, flush=True)
+        return False
 
 def rotl(v, k):
     return ((v << k) | (v >> (8 - k))) & 0xFF
@@ -67,19 +92,21 @@ def build_M(p4, nu):
 
 class Enc:
     def __init__(self):
-        self.cnf = CNF()
+        self.cnf = None
         self.nvar = 0
+        self.clauses = []
+        self.xors = []
     def var(self):
         self.nvar += 1
         return self.nvar
     def add(self, clause):
-        self.cnf.append([c for c in clause if c != 0])
-    def xor2(self, a, b):
-        c = self.var()
-        self.add([-a, -b, -c]); self.add([a, b, -c])
-        self.add([a, -b, c]);  self.add([-a, b, c])
-        return c
-    def xor_many(self, lits):
+        self.clauses.append([c for c in clause if c != 0])
+    def and3(self, a, b, c0):
+        t = self.var()
+        self.add([-t, a]); self.add([-t, b]); self.add([-t, c0])
+        self.add([t, -a, -b, -c0])
+        return t
+    def xor_chain(self, lits):
         lits = list(lits)
         if not lits:
             return 0
@@ -87,47 +114,38 @@ class Enc:
             return lits[0]
         acc = lits[0]
         for l in lits[1:]:
-            acc = self.xor2(acc, l)
+            c = self.var()
+            self.add([-acc, -l, -c]); self.add([acc, l, -c])
+            self.add([acc, -l, c]);  self.add([-acc, l, c])
+            acc = c
         return acc
-    def and2(self, a, b):
-        c = self.var()
-        self.add([-c, a]); self.add([-c, b]); self.add([c, -a, -b])
-        return c
-    def and3(self, a, b, c0):
-        t = self.and2(a, b)
-        return self.and2(t, c0)
-
 
 def add_card_ge(enc, lits, bound):
-    """Add the constraint sum(lits) >= bound (lits are var ids, all positive
-    literals). Sequential counter (Sinz). Introduces O(len*bound) aux vars.
-    lits must be plain var ids (no 0)."""
+    """Add the constraint sum(lits) >= bound (sequential counter, Sinz)."""
     n = len(lits)
     if bound <= 0:
         return
     if bound > n:
-        enc.add([])  # impossible
+        enc.add([])
         return
-    # s[i][j] (i=0..n-1, j=1..bound): at least j of lits[0..i] are 1.
     s = [[enc.var() for _ in range(bound)] for _ in range(n)]
-    # s[0][0] == lits[0]; s[0][j>0] == 0
     enc.add([-s[0][0], lits[0]]); enc.add([s[0][0], -lits[0]])
     for j in range(1, bound):
         enc.add([-s[0][j]])
     for i in range(1, n):
-        # s[i][0] = lits[i] OR s[i-1][0]
         a, b, c = lits[i], s[i-1][0], s[i][0]
         enc.add([-c, a, b]); enc.add([c, -a]); enc.add([c, -b])
         for j in range(1, bound):
-            # t = lits[i] AND s[i-1][j-1]; s[i][j] = t OR s[i-1][j]
-            t = enc.and2(lits[i], s[i-1][j-1])
+            t = enc.var()
+            enc.add([-t, lits[i]]); enc.add([-t, s[i-1][j-1]])
+            enc.add([t, -lits[i], -s[i-1][j-1]])
             d, e, f = t, s[i-1][j], s[i][j]
             enc.add([-f, d, e]); enc.add([f, -d]); enc.add([f, -e])
-    # assert s[n-1][bound-1] == 1
     enc.add([s[n-1][bound-1]])
 
 def solve_direct(M, k, use_symbreak=True):
-    """Encode and solve. Returns (status, model-or-None, nvars, nclauses)."""
+    """Encode and solve. Returns (status, model-or-None, nvars, nclauses, solver_used)."""
+    use_cms = _ensure_cms()
     enc = Enc()
     avars = [[enc.var() for _ in range(8)] for _ in range(k)]
     bvars = [[enc.var() for _ in range(4)] for _ in range(k)]
@@ -137,7 +155,6 @@ def solve_direct(M, k, use_symbreak=True):
             enc.add([cvars[i][i]])
             for b in range(i):
                 enc.add([-cvars[b][i]])
-    # Each output matrix has rank 4, so each output needs >= 4 products.
     for b in range(8):
         add_card_ge(enc, cvars[b], 4)
     for b in range(8):
@@ -147,25 +164,39 @@ def solve_direct(M, k, use_symbreak=True):
                 terms = []
                 for i in range(k):
                     terms.append(enc.and3(cvars[b][i], avars[i][j], bvars[i][l]))
-                xv = enc.xor_many(terms)
-                if xv == 0:
-                    if t == 1:
-                        enc.add([])
+                if use_cms:
+                    enc.xors.append((terms, bool(t)))
                 else:
-                    enc.add([xv] if t == 1 else [-xv])
+                    xv = enc.xor_chain(terms)
+                    if xv == 0:
+                        if t == 1:
+                            enc.add([])
+                    else:
+                        enc.add([xv] if t == 1 else [-xv])
     nvars = enc.nvar
-    nclauses = len(enc.cnf.clauses)
-    with Cadical153(bootstrap_with=enc.cnf.clauses) as solver:
-        ok = solver.solve()
-        if not ok:
-            return "unsat", None, nvars, nclauses
-        model = set(solver.get_model())
+    nclauses = len(enc.clauses)
+    if use_cms:
+        from pysat.solvers import CryptoMinisat
+        solver = CryptoMinisat(bootstrap_with=enc.clauses)
+        for lits, rhs in enc.xors:
+            solver.add_xor_clause(lits, value=rhs)
+        solver_name = "CryptoMiniSat(native XOR)"
+    else:
+        from pysat.solvers import Kissat404
+        solver = Kissat404(bootstrap_with=enc.clauses)
+        solver_name = "Kissat404(Tseitin XOR)"
+    ok = solver.solve()
+    if not ok:
+        solver.delete()
+        return "unsat", None, nvars, nclauses, solver_name
+    model = set(solver.get_model())
+    solver.delete()
     def val(v):
         return 1 if v in model else 0
     A = [sum(val(avars[i][j]) << j for j in range(8)) for i in range(k)]
     B = [sum(val(bvars[i][j]) << j for j in range(4)) for i in range(k)]
     C = [[val(cvars[b][i]) for i in range(k)] for b in range(8)]
-    return "sat", {"a": A, "b": B, "c": C}, nvars, nclauses
+    return "sat", {"a": A, "b": B, "c": C}, nvars, nclauses, solver_name
 
 def verify_full(M, k, model):
     """Verify the decomposition reproduces every M_b entry."""
@@ -192,10 +223,11 @@ def main():
     args = ap.parse_args()
     t0 = time.time()
     phi, M, out_tt = build_M(args.p4, args.nu)
-    print("== direct2 bilinear rank (card>=4): k=%d, p4=%#x nu=%#x ==" % (args.k, args.p4, args.nu), flush=True)
+    print("== direct2 v10 (CMS-or-Kissat): k=%d, p4=%#x nu=%#x ==" % (args.k, args.p4, args.nu), flush=True)
     print("  targets built + bilinearity verified (%.1fs)" % (time.time() - t0), flush=True)
     t1 = time.time()
-    status, model, nvars, nclauses = solve_direct(M, args.k, use_symbreak=not args.no_symbreak)
+    status, model, nvars, nclauses, solver_name = solve_direct(M, args.k, use_symbreak=not args.no_symbreak)
+    print("  solver: %s" % solver_name, flush=True)
     print("  encode+solve: status=%s vars=%d clauses=%d (%.1fs)" % (status, nvars, nclauses, time.time() - t1), flush=True)
     print("result:", status, flush=True)
     if status == "sat":
