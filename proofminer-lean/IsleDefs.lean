@@ -26,7 +26,6 @@ namespace IsleDefs
 /-- Version of the trusted definitions. -/
 def version : Nat := 4
 
-polynomial time. -/
 
 
 end IsleDefs
