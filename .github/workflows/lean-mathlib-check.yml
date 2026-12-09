@@ -1,0 +1,43 @@
+name: Lean Mathlib check
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'proofminer-lean/**'
+      - '.github/workflows/lean-mathlib-check.yml'
+
+jobs:
+  lean-mathlib:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Lean 4.36.0 (elan)
+        run: |
+          curl -sSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o /tmp/elan-init.sh
+          sh /tmp/elan-init.sh -y --default-toolchain leanprover/lean4:v4.36.0
+          echo "$HOME/.elan/bin" >> $GITHUB_PATH
+
+      - name: Show Lean version
+        run: lean --version && lake --version
+
+      - name: Fetch Mathlib + cache
+        working-directory: proofminer-lean
+        run: |
+          lake update
+          lake exe cache get
+
+      - name: Check import Mathlib
+        working-directory: proofminer-lean
+        run: lake env lean Test.lean 2>&1 | tee lean-check.log; test ${PIPESTATUS[0]} -eq 0
+
+      - name: Upload result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lean-mathlib-check
+          path: |
+            proofminer-lean/lean-check.log
+          if-no-files-found: warn
