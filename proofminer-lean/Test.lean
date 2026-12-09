@@ -1,1 +1,4 @@
-aW1wb3J0IE1hdGhsaWIKCi0tIFNtb2tlIHRlc3Q6IE1hdGhsaWIgbG9hZHMgYW5kIGEgTWF0aGxpYiB0YWN0aWMgd29ya3MuCmV4YW1wbGUgOiAoMiA6IOKEhSkgKyAyID0gNCA6PSBieSBub3JtX251bQo=
+import Mathlib
+
+-- Smoke test: Mathlib loads and a Mathlib tactic works.
+example : (2 : ℕ) + 2 = 4 := by norm_num
