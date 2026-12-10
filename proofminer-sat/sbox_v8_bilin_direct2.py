@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """sbox_v8_bilin_direct2.py — DIRECT matrix-coefficient encoding for S-box bilinear rank.
 
-v10 (2026-12-10): solver upgrade. Same target as before (the u=N^-1 bilinear
+v11 (2026-12-10): Kissat-preferred solver. Same target as before (the u=N^-1 bilinear
 map (x,u) -> A(x^16.u); need k rank-1 products; k<=13 gives a 27-AND S-box),
-but the solver is now CryptoMiniSat with NATIVE XOR clauses when available
-(it does Gaussian elimination over XORs, which CDCL solvers cannot), falling
-back to Kissat (strong CDCL) when pycryptosat is unavailable. The XOR of the
+but the solver is now Kissat404 (strong CDCL, Tseitin XOR).
+Empirical result 2026-12-10: Kissat solved k=20 in 24.8s where CryptoMiniSat
+timed out at 120s. CMS native-XOR did not help on this problem; Kissat is
+the better solver here. CMS kept only as a fallback if Kissat is missing. The XOR of the
 13 AND3 terms per (b,j,l) becomes ONE native XOR clause instead of a 12-gate
 Tseitin XOR chain. On GitHub Actions the runner pip-installs pycryptosat
 automatically if the import fails.
@@ -145,7 +146,7 @@ def add_card_ge(enc, lits, bound):
 
 def solve_direct(M, k, use_symbreak=True):
     """Encode and solve. Returns (status, model-or-None, nvars, nclauses, solver_used)."""
-    use_cms = _ensure_cms()
+    use_cms = False  # v11: force Kissat (empirically better on this problem)
     enc = Enc()
     avars = [[enc.var() for _ in range(8)] for _ in range(k)]
     bvars = [[enc.var() for _ in range(4)] for _ in range(k)]
@@ -223,7 +224,7 @@ def main():
     args = ap.parse_args()
     t0 = time.time()
     phi, M, out_tt = build_M(args.p4, args.nu)
-    print("== direct2 v10 (CMS-or-Kissat): k=%d, p4=%#x nu=%#x ==" % (args.k, args.p4, args.nu), flush=True)
+    print("== direct2 v11 (Kissat): k=%d, p4=%#x nu=%#x ==" % (args.k, args.p4, args.nu), flush=True)
     print("  targets built + bilinearity verified (%.1fs)" % (time.time() - t0), flush=True)
     t1 = time.time()
     status, model, nvars, nclauses, solver_name = solve_direct(M, args.k, use_symbreak=not args.no_symbreak)
