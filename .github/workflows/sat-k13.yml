@@ -8,7 +8,7 @@ on:
 jobs:
   sat-k13:
     runs-on: ubuntu-latest
-    timeout-minutes: 360
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
       - name: Set up Python
@@ -19,7 +19,10 @@ jobs:
         run: pip install python-sat
       - name: Run k=13 SAT
         working-directory: proofminer-sat
-        run: timeout 350m python3 -u sbox_v8_bilin_direct2.py --k 13 2>&1 | tee sat-k13.log
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 60m python3 -u sbox_v11_bilin.py --k 13 --p4 0x19 2>&1 | tee sat-k13.log
       - name: Upload result
         if: always()
         uses: actions/upload-artifact@v4
