@@ -3,7 +3,7 @@ on:
   push:
     branches: [main]
     paths:
-      - 'proofminer-sat/**'
+      - 'proofminer-sat/sbox_v12.py'
       - '.github/workflows/sat-k13.yml'
 jobs:
   sat-k13:
@@ -22,7 +22,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          timeout 60m python3 -u sbox_v11_bilin.py --k 13 --p4 0x19 2>&1 | tee sat-k13.log
+          timeout 60m python3 -u sbox_v12.py --k 13 --p4 0x1f 2>&1 | tee sat-k13.log
       - name: Upload result
         if: always()
         uses: actions/upload-artifact@v4
